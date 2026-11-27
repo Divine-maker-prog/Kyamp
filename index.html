@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0b6b4f">
+  <title>Kyamp | Campus Navigation</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="Kyamp home">
+      <span class="brand-icon"><i class="fa-solid fa-location-dot"></i></span>
+      <span>kyamp<span class="brand-dot">.</span></span>
+    </a>
+
+    <div class="top-search">
+      <i class="fa-solid fa-magnifying-glass"></i>
+      <input id="searchInput" type="search" placeholder="Search places or rooms (e.g. S2.39, CLB)..." autocomplete="off">
+      <button id="clearSearchBtn" class="icon-button" type="button" aria-label="Clear search">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+    </div>
+
+    <button id="locateBtn" class="top-location" type="button">
+      <i class="fa-solid fa-crosshairs"></i>
+      <span id="locateBtnLabel">My location</span>
+    </button>
+  </header>
+
+  <main class="app-layout">
+    <aside class="sidebar">
+      <section id="welcomeHeader" class="welcome">
+        <p class="eyebrow">CAMPUS COMPANION</p>
+        <h1>Find your way.</h1>
+        <p>Explore campus, discover places and navigate on foot.</p>
+      </section>
+
+      <section id="mobileSearchSuggestions" class="mobile-suggestions hidden" aria-label="Search suggestions"></section>
+
+      <div class="panel-tabs">
+        <button class="panel-tab active" data-panel="explorePanel" type="button">
+          <i class="fa-solid fa-compass"></i> Explore
+        </button>
+        <button class="panel-tab" data-panel="addPanel" type="button">
+          <i class="fa-solid fa-circle-plus"></i> Add a place
+        </button>
+      </div>
+
+      <section id="explorePanel" class="panel-content">
+        <div class="section-heading">
+          <div>
+            <h2>Explore campus</h2>
+            <p>Choose a place to see its location.</p>
+          </div>
+          <button id="refreshPlacesBtn" class="icon-button" type="button" title="Refresh map places">
+            <i class="fa-solid fa-rotate"></i>
+          </button>
+        </div>
+
+        <div class="category-list" aria-label="Filter places by category">
+          <button class="category-chip active" data-category="All" type="button">All</button>
+          <button class="category-chip" data-category="Saved" type="button"><i class="fa-solid fa-bookmark"></i> Saved</button>
+          <button class="category-chip" data-category="Academic" type="button">Academic</button>
+          <button class="category-chip" data-category="Food" type="button">Food</button>
+          <button class="category-chip" data-category="Halls" type="button">Halls</button>
+          <button class="category-chip" data-category="Offices" type="button">Offices</button>
+          <button class="category-chip" data-category="Other" type="button">Other</button>
+        </div>
+
+        <div class="results-heading">
+          <span id="resultsSortLabel">Places (Nearest first)</span>
+          <span id="placeCount" class="count-pill">0</span>
+        </div>
+        <div id="placesList" class="places-list">
+          <div class="empty-state">Loading places...</div>
+        </div>
+      </section>
+
+      <section id="addPanel" class="panel-content hidden">
+        <div class="section-heading">
+          <div>
+            <h2>Add a missing place</h2>
+            <p>Help others find places not yet on Kyamp.</p>
+          </div>
+          <span class="add-heading-icon"><i class="fa-solid fa-map-pin"></i></span>
+        </div>
+
+        <div class="add-mode-toggle" role="tablist" aria-label="Add type">
+          <button id="modeNewPlaceBtn" class="add-mode-btn active" type="button" data-add-mode="place">
+            <i class="fa-solid fa-map-pin"></i> New place pin
+          </button>
+          <button id="modeAddRoomBtn" class="add-mode-btn" type="button" data-add-mode="room">
+            <i class="fa-solid fa-door-open"></i> Add room / floor
+          </button>
+        </div>
+
+        <div id="newPlaceNotice" class="notice">
+          <i class="fa-solid fa-circle-info"></i>
+          <span>Click the exact entrance or center of the building on the map, or use high-accuracy GPS.</span>
+        </div>
+
+        <div id="addRoomNotice" class="notice hidden">
+          <i class="fa-solid fa-circle-info"></i>
+          <span>Rooms attach to an existing building pin—no extra pins are dropped on the map.</span>
+        </div>
+
+        <form id="addPlaceForm">
+          <div class="form-field">
+            <label for="newPlaceName">Place name <span class="required">*</span></label>
+            <input id="newPlaceName" name="name" type="text" maxlength="100"
+                   placeholder="e.g. New lecture room" required>
+          </div>
+
+          <div class="form-field">
+            <label for="newPlaceCategory">Category</label>
+            <select id="newPlaceCategory" name="category">
+              <option value="Academic">Academic / Lecture rooms</option>
+              <option value="Food">Food / Cafeterias</option>
+              <option value="Halls">Halls / Hostels</option>
+              <option value="Offices">Offices / Administration</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+
+          <div class="form-field">
+            <label for="newPlaceDescription">Description or nearby landmark</label>
+            <textarea id="newPlaceDescription" name="description" rows="3" maxlength="500"
+                      placeholder="Describe the place or explain how to find it..."></textarea>
+          </div>
+
+          <div class="coordinate-box">
+            <div class="coordinate-title">
+              <i class="fa-solid fa-location-crosshairs"></i>
+              <span>Selected coordinates</span>
+            </div>
+            <p id="coordinateStatus">No location selected yet.</p>
+            <div id="coordinateValues" class="coordinate-values hidden">
+              <span>Latitude: <strong id="selectedLat">—</strong></span>
+              <span>Longitude: <strong id="selectedLng">—</strong></span>
+              <span id="selectedContext" class="coordinate-context"></span>
+            </div>
+            <p id="coordinateWarning" class="coordinate-warning hidden"></p>
+          </div>
+
+          <button id="pickLocationBtn" class="button button-secondary button-full" type="button">
+            <i class="fa-solid fa-map-pin"></i> Pick location on map
+          </button>
+          <button id="useCurrentLocationBtn" class="button button-secondary button-full" type="button">
+            <i class="fa-solid fa-crosshairs"></i> Use my current location
+          </button>
+
+          <p id="pickHint" class="pick-hint hidden">
+            Now click the exact location on the map. Click “Cancel map selection” to stop.
+          </p>
+          <button id="cancelPickBtn" class="button button-quiet button-full hidden" type="button">
+            Cancel map selection
+          </button>
+
+          <button class="button button-primary button-full submit-place" type="submit">
+            <i class="fa-solid fa-plus"></i> Save missing place
+          </button>
+        </form>
+
+        <form id="addRoomForm" class="hidden">
+          <div class="form-field">
+            <label for="roomBuildingSelect">Building <span class="required">*</span></label>
+            <select id="roomBuildingSelect" name="buildingId" required></select>
+          </div>
+
+          <div class="form-field">
+            <label for="roomFloorInput">Floor / Level <span class="required">*</span></label>
+            <input id="roomFloorInput" name="floor" type="text" maxlength="60"
+                   list="commonFloorsList" placeholder="e.g. Second Floor, Floor 1, Flat / Block A" required>
+            <datalist id="commonFloorsList">
+              <option value="Ground Floor">
+              <option value="First Floor">
+              <option value="Second Floor">
+              <option value="Third Floor">
+              <option value="Fourth Floor">
+            </datalist>
+          </div>
+
+          <div class="form-field">
+            <label for="roomCodesInput">Room code(s) <span class="required">*</span></label>
+            <input id="roomCodesInput" name="rooms" type="text" maxlength="200"
+                   placeholder="e.g. S2.39, S2.40, CLB 102" required>
+            <small class="field-help">Separate multiple rooms with commas.</small>
+          </div>
+
+          <div class="form-field">
+            <label for="roomNotesInput">Room notes (optional)</label>
+            <input id="roomNotesInput" name="notes" type="text" maxlength="160"
+                   placeholder="e.g. Near east stairwell, projector lab">
+          </div>
+
+          <button class="button button-primary button-full submit-place" type="submit">
+            <i class="fa-solid fa-plus"></i> Save room(s) to building
+          </button>
+        </form>
+
+        <p class="privacy-note">
+          <i class="fa-solid fa-hard-drive"></i>
+          Places and rooms are saved on this browser only until connected to Supabase.
+        </p>
+      </section>
+
+      <!-- GOOGLE MAPS STYLE DIRECTIONS CARD -->
+      <section id="routePanel" class="route-panel hidden">
+        <div class="route-panel-heading">
+          <div class="mode-pills" role="tablist" aria-label="Travel mode">
+            <button class="mode-pill active" data-travel-mode="pedestrian" type="button" title="Walking">
+              <i class="fa-solid fa-person-walking"></i>
+              <span id="walkModeTime">Walk</span>
+            </button>
+            <button class="mode-pill" data-travel-mode="bicycle" type="button" title="Cycling / Boda">
+              <i class="fa-solid fa-bicycle"></i>
+              <span id="bikeModeTime">Cycle</span>
+            </button>
+            <button class="mode-pill" data-travel-mode="auto" type="button" title="Driving">
+              <i class="fa-solid fa-car"></i>
+              <span id="carModeTime">Drive</span>
+            </button>
+          </div>
+          <button id="closeRouteBtn" class="icon-button" type="button" aria-label="Close directions">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+
+        <!-- Google Maps A -> B Connector Box -->
+        <div class="gmaps-itinerary-box">
+          <div class="itinerary-track" aria-hidden="true">
+            <span class="track-origin-dot"></span>
+            <span class="track-dots"></span>
+            <i class="fa-solid fa-location-dot track-dest-pin"></i>
+          </div>
+
+          <div class="itinerary-inputs">
+            <div class="itinerary-row">
+              <select id="routeOriginSelect" aria-label="Starting point">
+                <option value="gps">Your location (Live GPS)</option>
+                <option value="custom">Choose on map...</option>
+              </select>
+              <button id="pickOriginBtn" class="mini-icon-btn" type="button" title="Pick starting point on map">
+                <i class="fa-solid fa-map-pin"></i>
+              </button>
+            </div>
+
+            <div class="itinerary-divider"></div>
+
+            <div class="itinerary-row destination-row">
+              <div id="routeDestination" class="itinerary-dest-label">Destination</div>
+              <button id="swapRouteBtn" class="mini-icon-btn" type="button" title="Swap origin and destination">
+                <i class="fa-solid fa-arrows-up-down"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+        <small id="routeOriginLabel" class="origin-subtext">Acquiring GPS...</small>
+
+        <div class="route-summary-banner">
+          <div class="route-summary-main">
+            <strong id="routeDuration" class="summary-duration">—</strong>
+            <span id="routeDistance" class="summary-distance">—</span>
+          </div>
+          <span id="routeViaLabel" class="route-via">via campus walkways</span>
+        </div>
+
+        <div id="gpsAccuracyPill" class="gps-accuracy-pill hidden">
+          <i class="fa-solid fa-satellite-dish"></i>
+          <span id="gpsAccuracyText">GPS accuracy: —</span>
+        </div>
+
+        <div class="route-cta-row">
+          <button id="startNavigationBtn" class="button button-primary button-start-nav" type="button">
+            <i class="fa-solid fa-location-arrow"></i> Start
+          </button>
+          <button id="stopNavigationBtn" class="button button-danger button-start-nav hidden" type="button">
+            <i class="fa-solid fa-stop"></i> End trip
+          </button>
+          <button id="recenterRouteBtn" class="button button-secondary button-icon-only" type="button" title="Fit entire route">
+            <i class="fa-solid fa-expand"></i>
+          </button>
+        </div>
+
+        <div id="navigationStatus" class="navigation-status hidden"></div>
+        <div id="directionsList" class="directions-list"></div>
+      </section>
+    </aside>
+
+    <section class="map-area" aria-label="Campus map">
+      <div id="map"></div>
+
+      <div class="map-top-card">
+        <span id="mapLiveDot" class="map-live-dot"></span>
+        <div>
+          <strong>Campus map</strong>
+          <small id="mapStatus">Loading nearby places...</small>
+        </div>
+      </div>
+
+      <!-- Map Layer Switcher -->
+      <div class="map-layer-switcher" role="group" aria-label="Map style">
+        <button class="layer-btn active" data-basemap="realistic" type="button" title="Realistic Satellite + Labels">
+          <i class="fa-solid fa-satellite"></i>
+          <span>Satellite</span>
+        </button>
+        <button class="layer-btn" data-basemap="streets" type="button" title="Detailed Street & Building Map">
+          <i class="fa-solid fa-map"></i>
+          <span>Map</span>
+        </button>
+        <button class="layer-btn" data-basemap="hybrid3d" type="button" title="Terrain & Elevation">
+          <i class="fa-solid fa-mountain-sun"></i>
+          <span>Terrain</span>
+        </button>
+      </div>
+
+      <div class="map-floating-actions">
+        <button id="mapLocateBtn" class="map-action" type="button" title="Show my location">
+          <i class="fa-solid fa-crosshairs"></i>
+        </button>
+        <button id="mapCampusBtn" class="map-action" type="button" title="Center on campus">
+          <i class="fa-solid fa-graduation-cap"></i>
+        </button>
+        <button id="mapAddBtn" class="map-action" type="button" title="Add a missing place">
+          <i class="fa-solid fa-plus"></i>
+        </button>
+      </div>
+
+      <div id="pickBanner" class="pick-banner hidden">
+        <i class="fa-solid fa-map-pin"></i>
+        <span id="pickBannerText">Click on the map to choose the location</span>
+      </div>
+
+      <div id="destinationCard" class="destination-card hidden">
+        <button id="closeDestinationBtn" class="destination-close" type="button" aria-label="Close place details">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+        <div class="destination-badges">
+          <span id="destinationCategory" class="place-category">Academic</span>
+          <span id="destinationDistanceBadge" class="distance-badge hidden"></span>
+        </div>
+        <h3 id="destinationName">Place name</h3>
+        <p id="destinationDescription"></p>
+        <p id="destinationCoordinates" class="destination-coordinates"></p>
+        <div id="destinationRoomsSection" class="rooms-section hidden"></div>
+        <button id="getDirectionsBtn" class="button button-primary button-full" type="button">
+          <i class="fa-solid fa-diamond-turn-right"></i> Directions
+        </button>
+        <button id="setAsOriginBtn" class="button button-secondary button-full" type="button">
+          <i class="fa-solid fa-flag"></i> Start route from here
+        </button>
+        <button id="savePlaceBtn" class="button button-secondary button-full hidden" type="button">
+          <i class="fa-regular fa-bookmark"></i> Save place
+        </button>
+        <button id="deletePlaceBtn" class="button button-danger button-full hidden" type="button">
+          <i class="fa-solid fa-trash"></i> Remove my added place
+        </button>
+      </div>
+
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <nav class="mobile-nav" aria-label="Main navigation">
+    <button class="mobile-nav-item active" data-mobile-action="explore" type="button">
+      <i class="fa-solid fa-map"></i><span>Map</span>
+    </button>
+    <button class="mobile-nav-item" data-mobile-action="places" type="button">
+      <i class="fa-solid fa-list"></i><span>Places</span>
+    </button>
+    <button class="mobile-nav-item" data-mobile-action="add" type="button">
+      <i class="fa-solid fa-circle-plus"></i><span>Add</span>
+    </button>
+    <button class="mobile-nav-item" data-mobile-action="route" type="button">
+      <i class="fa-solid fa-diamond-turn-right"></i><span>Directions</span>
+    </button>
+  </nav>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="script.js"></script>
+</body>
+  <script src="script.js"></script>
+</body>
+</html>
