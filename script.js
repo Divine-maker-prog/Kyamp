@@ -4,7 +4,7 @@
    KYAMP — REALISTIC CAMPUS NAVIGATION
    ========================================= */
 
-const CAMPUS_CENTER = [0.34998, 32.63069];
+const CAMPUS_CENTER = [0.35000, 32.63000];
 const SEARCH_RADIUS_METRES = 1600;
 const CAMPUS_MAX_RADIUS_METRES = 1650;
 const CAMPUS_BOUNDS = L.latLngBounds(
@@ -97,6 +97,19 @@ async function insertPlaceToSupabase(place) {
   }
 }
 
+async function deletePlaceFromSupabase(placeId) {
+  if (!supabaseClient || !placeId) return;
+  const { error } = await supabaseClient
+    .from("campus_places")
+    .delete()
+    .eq("id", placeId);
+
+  if (error) {
+    console.warn("Failed to delete place from Supabase:", error.message);
+    showToast("Removed locally; could not remove from cloud yet.");
+  }
+}
+
 async function insertRoomEntryToSupabase(entry) {
   if (!supabaseClient) return;
   const { error } = await supabaseClient.from("building_rooms").insert([
@@ -129,63 +142,63 @@ const TRAVEL_MODES = {
   auto: { label: "Drive", icon: "fa-car", speedMps: 8.3, via: "via campus access roads" }
 };
 
-/* Verified core Kyambogo University landmarks for instant offline & fallback accuracy */
+/* 17 verified Kyambogo University campus landmarks */
 const CURATED_CAMPUS_PLACES = [
   {
     id: "curated-main-gate",
     name: "Kyambogo University Main Gate (Banda)",
     category: "Offices",
     description: "Primary campus entrance along Kampala-Jinja Highway.",
-    lat: 0.34712,
-    lng: 32.62815
+    lat: 0.34695,
+    lng: 32.62812
   },
   {
     id: "curated-western-gate",
     name: "Western Gate (Kireka / Banda Side)",
     category: "Offices",
     description: "Western campus access gate near student hostels.",
-    lat: 0.35145,
-    lng: 32.62490
+    lat: 0.35138,
+    lng: 32.62485
   },
   {
     id: "curated-eastern-gate",
     name: "Eastern Gate",
     category: "Offices",
     description: "Eastern campus entry point.",
-    lat: 0.35085,
-    lng: 32.63685
+    lat: 0.35078,
+    lng: 32.63665
   },
   {
     id: "curated-senate",
     name: "Senate & Main Administration Building",
     category: "Offices",
     description: "Central administration, Academic Registrar, and Senate offices.",
-    lat: 0.34998,
-    lng: 32.63069
+    lat: 0.35002,
+    lng: 32.63055
   },
   {
     id: "curated-barclays-library",
     name: "Barclays Library (Main Library)",
     category: "Academic",
     description: "Central university library and study halls.",
-    lat: 0.34942,
-    lng: 32.62988
+    lat: 0.35075,
+    lng: 32.63068
   },
   {
     id: "curated-ctf",
     name: "Central Teaching Facility (CTF)",
     category: "Academic",
     description: "Multi-storey lecture theatres and computer laboratories.",
-    lat: 0.35118,
-    lng: 32.63175
+    lat: 0.35115,
+    lng: 32.63168
   },
   {
     id: "curated-clb",
     name: "Central Lecture Block (CLB)",
     category: "Academic",
     description: "Large multi-level lecture block; browse rooms grouped by floor.",
-    lat: 0.35082,
-    lng: 32.63045,
+    lat: 0.35074,
+    lng: 32.63038,
     floors: [
       { floor: "Ground Floor", rooms: ["CLB G01", "CLB G02"] },
       { floor: "First Floor", rooms: ["CLB 101", "CLB 102", "CLB 103"] }
@@ -196,8 +209,8 @@ const CURATED_CAMPUS_PLACES = [
     name: "Faculty of Science & Department of Computer Science",
     category: "Academic",
     description: "Science laboratories, computing labs, and lecture rooms.",
-    lat: 0.35045,
-    lng: 32.62910,
+    lat: 0.35042,
+    lng: 32.62902,
     floors: [
       { floor: "Second Floor", rooms: ["S2.39", "S2.40"] }
     ]
@@ -207,72 +220,72 @@ const CURATED_CAMPUS_PLACES = [
     name: "Faculty of Engineering",
     category: "Academic",
     description: "Engineering workshops, drawing rooms, and lecture blocks.",
-    lat: 0.34865,
-    lng: 32.63195
+    lat: 0.34862,
+    lng: 32.63188
   },
   {
     id: "curated-west-end-dining",
     name: "West End Dining & Cafeteria",
     category: "Food",
     description: "Student dining hall and nearby food stalls.",
-    lat: 0.35160,
-    lng: 32.62755
+    lat: 0.35156,
+    lng: 32.62748
   },
   {
     id: "curated-kulubya-hall",
     name: "Kulubya Hall",
     category: "Halls",
     description: "On-campus student hall of residence.",
-    lat: 0.35190,
-    lng: 32.62845
+    lat: 0.35186,
+    lng: 32.62842
   },
   {
     id: "curated-mandela-hall",
     name: "Mandela Hall",
     category: "Halls",
     description: "On-campus student hall of residence.",
-    lat: 0.35235,
-    lng: 32.62995
+    lat: 0.35232,
+    lng: 32.62992
   },
   {
     id: "curated-nanziri-hall",
     name: "Nanziri Hall",
     category: "Halls",
     description: "On-campus female student hall of residence.",
-    lat: 0.34910,
-    lng: 32.62855
+    lat: 0.34906,
+    lng: 32.62852
   },
   {
     id: "curated-north-hall",
     name: "North Hall",
     category: "Halls",
     description: "On-campus student hall of residence.",
-    lat: 0.35265,
-    lng: 32.63130
+    lat: 0.35262,
+    lng: 32.63125
   },
   {
     id: "curated-pearl-hall",
     name: "Pearl Hall",
     category: "Halls",
     description: "On-campus female student hall of residence.",
-    lat: 0.35140,
-    lng: 32.63340
+    lat: 0.35136,
+    lng: 32.63335
   },
   {
     id: "curated-medical-center",
     name: "Kyambogo University Medical Centre",
     category: "Other",
     description: "Campus student health clinic and outpatient care.",
-    lat: 0.34835,
-    lng: 32.62945
+    lat: 0.34832,
+    lng: 32.62942
   },
   {
     id: "curated-sports-complex",
     name: "University Cricket Oval & Sports Grounds",
     category: "Other",
     description: "Main university pitch, athletics track, and sports courts.",
-    lat: 0.34785,
-    lng: 32.63050
+    lat: 0.34782,
+    lng: 32.63045
   }
 ];
 
@@ -295,6 +308,8 @@ let currentLocation = null;
 let currentLocationMarker = null;
 let accuracyCircle = null;
 let deviceHeading = null;
+let smoothedPosition = null;
+let liveAnimationFrameId = null;
 
 let customRouteOrigin = null;
 
@@ -331,6 +346,12 @@ function isMobileViewport() {
   return window.innerWidth <= 680;
 }
 
+function setActiveMobileNav(action) {
+  document.querySelectorAll(".mobile-nav-item").forEach((item) => {
+    item.classList.toggle("active", item.dataset.mobileAction === action);
+  });
+}
+
 function collapseExploreForRoute() {
   hideMobileSearchSuggestions();
   showElement($("#explorePanel"), false);
@@ -338,6 +359,7 @@ function collapseExploreForRoute() {
   $(".sidebar")?.classList.add("route-active");
   if (isMobileViewport()) {
     $(".sidebar")?.classList.add("mobile-open");
+    setActiveMobileNav("route");
   }
   if ($(".sidebar")) {
     $(".sidebar").scrollTop = 0;
@@ -422,6 +444,21 @@ function haversineDistance(pointA, pointB) {
     Math.sin(deltaLng / 2) ** 2;
 
   return 2 * earthRadius * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function computeBearing(fromPoint, toPoint) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const toDeg = (rad) => (rad * 180) / Math.PI;
+  const lat1 = toRad(fromPoint.lat);
+  const lat2 = toRad(toPoint.lat);
+  const dLon = toRad(toPoint.lng - fromPoint.lng);
+
+  const y = Math.sin(dLon) * Math.cos(lat2);
+  const x =
+    Math.cos(lat1) * Math.sin(lat2) -
+    Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
 }
 
 function projectPointToSegment(point, segStart, segEnd) {
@@ -828,6 +865,7 @@ function writeOsmCache(places) {
 
 const map = L.map("map", {
   zoomControl: false,
+  attributionControl: false,
   maxZoom: 19,
   maxBounds: CAMPUS_BOUNDS.pad(0.65),
   maxBoundsViscosity: 0.7
@@ -839,8 +877,7 @@ const satelliteImagery = L.tileLayer(
   "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
   {
     maxZoom: 19,
-    maxNativeZoom: 19,
-    attribution: "Tiles &copy; Esri, Maxar, Earthstar Geographics"
+    maxNativeZoom: 19
   }
 );
 
@@ -848,8 +885,7 @@ const satelliteLabelsOverlay = L.tileLayer(
   "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
   {
     maxZoom: 19,
-    maxNativeZoom: 19,
-    attribution: "Labels &copy; Esri"
+    maxNativeZoom: 19
   }
 );
 
@@ -859,8 +895,7 @@ const modernStreetsLayer = L.tileLayer(
   "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
   {
     maxZoom: 19,
-    maxNativeZoom: 19,
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+    maxNativeZoom: 19
   }
 );
 
@@ -868,8 +903,7 @@ const terrainLayer = L.tileLayer(
   "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
   {
     maxZoom: 19,
-    maxNativeZoom: 19,
-    attribution: "Tiles &copy; Esri"
+    maxNativeZoom: 19
   }
 );
 
@@ -1323,6 +1357,7 @@ async function loadPlaces(forceRefresh = false) {
   const initialOsm = cached ? cached.places : [];
   allPlaces = buildCombinedPlaces(initialOsm);
   renderPlaces();
+
   const synced = await syncFromSupabase();
   if (synced) {
     allPlaces = buildCombinedPlaces(initialOsm);
@@ -1522,6 +1557,7 @@ function openAddPlacePanel() {
 
   if (isMobileViewport()) {
     $(".sidebar").classList.add("mobile-open");
+    setActiveMobileNav("add");
   }
 
   setAddPanelMode("place");
@@ -1593,11 +1629,11 @@ function saveNewPlace(event) {
     button.classList.toggle("active", button.dataset.panel === "explorePanel");
   });
 
-  showToast("Place added and saved on this browser.");
+  showToast("Place added and synced.");
 }
 
 /* =========================================
-   GPS / POSITIONING & HEADING SENSOR
+   GPS / POSITIONING, SMOOTHING & HEADING
    ========================================= */
 
 function updateAccuracyUI(accuracy) {
@@ -1611,7 +1647,7 @@ function updateAccuracyUI(accuracy) {
   }
 
   const rounded = Math.round(accuracy);
-  const lowAcc = rounded > 30;
+  const lowAcc = rounded > 25;
   pill.classList.toggle("low-accuracy", lowAcc);
   text.textContent = lowAcc
     ? `GPS accuracy: ±${rounded} m (weak signal — step outdoors)`
@@ -1619,11 +1655,74 @@ function updateAccuracyUI(accuracy) {
   showElement(pill, true);
 }
 
-function showCurrentLocation(position, moveMap = true) {
-  const { latitude, longitude, accuracy, heading } = position.coords;
+function setLocationMarkerAt(lat, lng, heading) {
+  const point = [lat, lng];
+  if (!currentLocationMarker) {
+    currentLocationMarker = L.marker(point, {
+      icon: createUserLocationIcon(heading),
+      title: "Your location",
+      zIndexOffset: 1000
+    }).addTo(map);
+  } else {
+    currentLocationMarker.setLatLng(point);
+    currentLocationMarker.setIcon(createUserLocationIcon(heading));
+  }
+}
 
-  if (Number.isFinite(heading)) {
+function animateUserMarkerTo(targetLat, targetLng, heading) {
+  if (liveAnimationFrameId) {
+    cancelAnimationFrame(liveAnimationFrameId);
+    liveAnimationFrameId = null;
+  }
+
+  if (!smoothedPosition) {
+    smoothedPosition = { lat: targetLat, lng: targetLng };
+    setLocationMarkerAt(targetLat, targetLng, heading);
+    return;
+  }
+
+  const startLat = smoothedPosition.lat;
+  const startLng = smoothedPosition.lng;
+  const moveDist = haversineDistance(smoothedPosition, { lat: targetLat, lng: targetLng });
+
+  if (moveDist < 0.4 || moveDist > 120) {
+    smoothedPosition = { lat: targetLat, lng: targetLng };
+    setLocationMarkerAt(targetLat, targetLng, heading);
+    return;
+  }
+
+  const durationMs = 320;
+  const startTime = performance.now();
+
+  const step = (now) => {
+    const progress = Math.min(1, (now - startTime) / durationMs);
+    const eased = 1 - Math.pow(1 - progress, 3);
+    const curLat = startLat + (targetLat - startLat) * eased;
+    const curLng = startLng + (targetLng - startLng) * eased;
+
+    smoothedPosition = { lat: curLat, lng: curLng };
+    setLocationMarkerAt(curLat, curLng, heading);
+
+    if (progress < 1) {
+      liveAnimationFrameId = requestAnimationFrame(step);
+    } else {
+      liveAnimationFrameId = null;
+    }
+  };
+
+  liveAnimationFrameId = requestAnimationFrame(step);
+}
+
+function showCurrentLocation(position, moveMap = true) {
+  const { latitude, longitude, accuracy, heading, speed } = position.coords;
+
+  if (Number.isFinite(heading) && (Number.isFinite(speed) ? speed > 0.35 : true)) {
     deviceHeading = heading;
+  } else if (currentLocation) {
+    const moved = haversineDistance(currentLocation, { lat: latitude, lng: longitude });
+    if (moved >= 1.5 && moved <= 60) {
+      deviceHeading = computeBearing(currentLocation, { lat: latitude, lng: longitude });
+    }
   }
 
   currentLocation = {
@@ -1632,20 +1731,9 @@ function showCurrentLocation(position, moveMap = true) {
     accuracy: Number.isFinite(accuracy) ? accuracy : null
   };
 
-  const point = [latitude, longitude];
+  animateUserMarkerTo(latitude, longitude, deviceHeading);
 
-  if (!currentLocationMarker) {
-    currentLocationMarker = L.marker(point, {
-      icon: createUserLocationIcon(deviceHeading),
-      title: "Your location",
-      zIndexOffset: 1000
-    }).addTo(map);
-  } else {
-    currentLocationMarker.setLatLng(point);
-    currentLocationMarker.setIcon(createUserLocationIcon(deviceHeading));
-  }
-
-  currentLocationMarker.bindPopup(
+  currentLocationMarker?.bindPopup(
     `Your location${
       currentLocation.accuracy
         ? `<br>Accuracy: ±${Math.round(currentLocation.accuracy)} m`
@@ -1658,12 +1746,13 @@ function showCurrentLocation(position, moveMap = true) {
   }
 
   if (currentLocation.accuracy) {
-    accuracyCircle = L.circle(point, {
-      radius: currentLocation.accuracy,
+    accuracyCircle = L.circle([latitude, longitude], {
+      radius: Math.min(currentLocation.accuracy, 75),
       color: "#1a73e8",
       weight: 1,
       fillColor: "#1a73e8",
-      fillOpacity: 0.1
+      fillOpacity: 0.1,
+      interactive: false
     }).addTo(map);
   }
 
@@ -1680,7 +1769,7 @@ function showCurrentLocation(position, moveMap = true) {
   renderPlaces();
 
   if (moveMap) {
-    map.flyTo(point, 18, { duration: 0.5 });
+    map.flyTo([latitude, longitude], 18, { duration: 0.5 });
   }
 }
 
@@ -1715,7 +1804,7 @@ function locateUser(silent = false) {
     {
       enableHighAccuracy: true,
       timeout: 15000,
-      maximumAge: 3000
+      maximumAge: 2000
     }
   );
 }
@@ -1810,7 +1899,8 @@ function renderGoogleStyleRoute(coordinates, origin, destination, durationSec, d
     weight: 6,
     opacity: 0.75,
     lineCap: "round",
-    lineJoin: "round"
+    lineJoin: "round",
+    interactive: false
   }).addTo(routeLayerGroup);
 
   routeCasingLayer = L.polyline(coordinates, {
@@ -1818,7 +1908,8 @@ function renderGoogleStyleRoute(coordinates, origin, destination, durationSec, d
     weight: isWalking ? 9 : 10,
     opacity: 0.9,
     lineCap: "round",
-    lineJoin: "round"
+    lineJoin: "round",
+    interactive: false
   }).addTo(routeLayerGroup);
 
   routeMainLayer = L.polyline(coordinates, {
@@ -1826,7 +1917,8 @@ function renderGoogleStyleRoute(coordinates, origin, destination, durationSec, d
     weight: isWalking ? 5.5 : 6.5,
     opacity: 1,
     lineCap: "round",
-    lineJoin: "round"
+    lineJoin: "round",
+    interactive: false
   }).addTo(routeLayerGroup);
 
   if (isWalking) {
@@ -1835,7 +1927,8 @@ function renderGoogleStyleRoute(coordinates, origin, destination, durationSec, d
       weight: 2.5,
       opacity: 0.85,
       dashArray: "1, 9",
-      lineCap: "round"
+      lineCap: "round",
+      interactive: false
     }).addTo(routeLayerGroup);
   }
 
@@ -1864,7 +1957,8 @@ function renderGoogleStyleRoute(coordinates, origin, destination, durationSec, d
     permanent: true,
     direction: "top",
     offset: [0, -10],
-    className: "gmaps-eta-tooltip"
+    className: "gmaps-eta-tooltip",
+    interactive: false
   })
     .setLatLng(midPoint)
     .setContent(
@@ -2246,17 +2340,18 @@ function startNavigation() {
     return;
   }
 
-  if (customRouteOrigin) {
-    clearCustomRouteOrigin();
-    showToast("Switched starting point to your live GPS location.");
-  }
-
   if (!navigator.geolocation) {
     showToast("This browser does not support GPS navigation.");
     return;
   }
 
   if (navigationActive) return;
+
+  const hadCustomOrigin = Boolean(customRouteOrigin);
+  if (hadCustomOrigin) {
+    clearCustomRouteOrigin();
+    showToast("Switched starting point to your live GPS location.");
+  }
 
   navigationActive = true;
   lastNavigationPosition = null;
@@ -2269,6 +2364,10 @@ function startNavigation() {
   $("#navigationStatus").classList.remove("warning");
   $("#navigationStatus").textContent =
     "Live guidance active. Follow the blue path.";
+
+  if (hadCustomOrigin && currentLocation) {
+    getWalkingDirections(true);
+  }
 
   navigationWatchId = navigator.geolocation.watchPosition(
     (position) => {
@@ -2283,7 +2382,7 @@ function startNavigation() {
     },
     {
       enableHighAccuracy: true,
-      maximumAge: 1500,
+      maximumAge: 1000,
       timeout: 15000
     }
   );
@@ -2311,7 +2410,7 @@ function snapToRouteProgress(position) {
   const coords = routeData?.coordinates;
   if (!coords || coords.length < 2) return null;
 
-  const startSeg = Math.max(0, (routeData.currentSegmentIndex || 0) - 1);
+  const startSeg = Math.max(0, (routeData.currentSegmentIndex || 0) - 2);
   let best = null;
 
   for (let i = startSeg; i < coords.length - 1; i++) {
@@ -2329,6 +2428,19 @@ function snapToRouteProgress(position) {
     }
   }
 
+  if (!best && startSeg > 0) {
+    for (let i = 0; i < startSeg; i++) {
+      const proj = projectPointToSegment(
+        position,
+        { lat: coords[i][0], lng: coords[i][1] },
+        { lat: coords[i + 1][0], lng: coords[i + 1][1] }
+      );
+      if (!best || proj.distance < best.distance) {
+        best = { segmentIndex: i, ...proj };
+      }
+    }
+  }
+
   return best;
 }
 
@@ -2338,18 +2450,43 @@ function updateNavigationProgress(position) {
   const coords = position.coords;
   const accuracy = Number.isFinite(coords.accuracy) ? coords.accuracy : 50;
 
-  lastNavigationPosition = {
+  let rawPoint = {
     lat: coords.latitude,
     lng: coords.longitude,
     accuracy
   };
+
+  if (lastNavigationPosition) {
+    const jumpDist = haversineDistance(lastNavigationPosition, rawPoint);
+    if (jumpDist > 45 && accuracy > 20) {
+      return;
+    }
+    const alpha = accuracy <= 12 ? 0.65 : accuracy <= 25 ? 0.45 : 0.25;
+    rawPoint = {
+      lat: lastNavigationPosition.lat + (rawPoint.lat - lastNavigationPosition.lat) * alpha,
+      lng: lastNavigationPosition.lng + (rawPoint.lng - lastNavigationPosition.lng) * alpha,
+      accuracy
+    };
+  }
+
+  lastNavigationPosition = rawPoint;
 
   const distanceToDestination = haversineDistance(
     lastNavigationPosition,
     routeData.destination
   );
 
-  if (distanceToDestination <= Math.max(16, Math.min(25, accuracy * 0.8)) && accuracy <= 40) {
+  if (distanceToDestination <= Math.max(15, Math.min(24, accuracy * 0.8)) && accuracy <= 40) {
+    const destCoord = routeData.coordinates[routeData.coordinates.length - 1] || [
+      routeData.destination.lat,
+      routeData.destination.lng
+    ];
+    completedRouteLayer?.setLatLngs(routeData.coordinates);
+    routeCasingLayer?.setLatLngs([]);
+    routeMainLayer?.setLatLngs([]);
+    routeDashLayer?.setLatLngs([]);
+    routeOriginPin?.setLatLng(destCoord);
+
     stopNavigation(false);
     $("#routeDistance").textContent = "(0 m)";
     $("#routeDuration").textContent = "Arrived";
@@ -2362,9 +2499,9 @@ function updateNavigationProgress(position) {
   const snap = snapToRouteProgress(lastNavigationPosition);
   if (!snap) return;
 
-  const offRouteThreshold = Math.max(35, accuracy * 1.15);
+  const offRouteThreshold = Math.max(28, Math.min(55, accuracy * 1.15));
 
-  if (accuracy <= 40 && snap.distance > offRouteThreshold) {
+  if (accuracy <= 45 && snap.distance > offRouteThreshold) {
     offRouteCounter++;
     $("#navigationStatus").classList.add("warning");
     $("#navigationStatus").textContent =
@@ -2385,13 +2522,17 @@ function updateNavigationProgress(position) {
     routeData.currentSegmentIndex = snap.segmentIndex;
   }
 
-  const snappedPoint = [snap.snappedLat, snap.snappedLng];
+  const shouldSnapLine = snap.distance <= Math.max(14, accuracy * 0.75);
+  const activePoint = shouldSnapLine
+    ? [snap.snappedLat, snap.snappedLng]
+    : [lastNavigationPosition.lat, lastNavigationPosition.lng];
+
   const completedCoords = [
     ...routeData.coordinates.slice(0, snap.segmentIndex + 1),
-    snappedPoint
+    activePoint
   ];
   const remainingCoords = [
-    snappedPoint,
+    activePoint,
     ...routeData.coordinates.slice(snap.segmentIndex + 1)
   ];
 
@@ -2399,7 +2540,7 @@ function updateNavigationProgress(position) {
   routeCasingLayer?.setLatLngs(remainingCoords);
   routeMainLayer?.setLatLngs(remainingCoords);
   routeDashLayer?.setLatLngs(remainingCoords);
-  routeOriginPin?.setLatLng(snappedPoint);
+  routeOriginPin?.setLatLng(activePoint);
 
   const segStartDist = routeData.cumulativeDistances[snap.segmentIndex] || 0;
   const segEndDist = routeData.cumulativeDistances[snap.segmentIndex + 1] || segStartDist;
@@ -2483,23 +2624,26 @@ function toggleSavedPlace() {
   showToast(alreadySaved ? "Place removed from saved places." : "Place saved in this browser.");
 }
 
-function deleteAddedPlace() {
+async function deleteAddedPlace() {
   if (!selectedPlace?.userAdded) return;
 
+  const placeId = selectedPlace.id;
   const placeName = selectedPlace.name;
   const confirmed = window.confirm(
-    `Remove "${placeName}" from your added places on this browser?`
+    `Remove "${placeName}" from your added places?`
   );
 
   if (!confirmed) return;
 
   const remainingPlaces = getAddedPlaces().filter(
-    (place) => place.id !== selectedPlace.id
+    (place) => place.id !== placeId
   );
 
   if (!writeStorage(STORAGE_KEYS.addedPlaces, remainingPlaces)) return;
 
-  if (routeData?.destination?.id === selectedPlace.id) {
+  await deletePlaceFromSupabase(placeId);
+
+  if (routeData?.destination?.id === placeId) {
     clearRoute();
   }
 
@@ -2681,6 +2825,7 @@ map.on("click", (event) => {
     setMapPickMode(null);
     if (isMobileViewport()) {
       $(".sidebar").classList.add("mobile-open");
+      setActiveMobileNav("add");
     }
     showToast("Location selected. Complete the form and save.");
   } else if (mapPickMode === "customOrigin") {
@@ -2732,7 +2877,7 @@ $("#useCurrentLocationBtn").addEventListener("click", () => {
     {
       enableHighAccuracy: true,
       timeout: 15000,
-      maximumAge: 3000
+      maximumAge: 2000
     }
   );
 });
@@ -2773,10 +2918,7 @@ $("#deletePlaceBtn").addEventListener("click", deleteAddedPlace);
 document.querySelectorAll("[data-mobile-action]").forEach((button) => {
   button.addEventListener("click", () => {
     const action = button.dataset.mobileAction;
-
-    document.querySelectorAll(".mobile-nav-item").forEach((item) => {
-      item.classList.toggle("active", item === button);
-    });
+    setActiveMobileNav(action);
 
     if (action === "explore") {
       restoreExploreAfterRoute();
