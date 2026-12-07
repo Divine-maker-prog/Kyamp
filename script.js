@@ -22,6 +22,7 @@ const STORAGE_KEYS = {
 
 const OSM_CACHE_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
 const ROUTING_URL = "https://valhalla1.openstreetmap.de/route";
+const ROUTE_TIMEOUT_MS = 8500;
 const OVERPASS_ENDPOINTS = [
   "https://overpass-api.de/api/interpreter",
   "https://overpass.kumi.systems/api/interpreter"
@@ -38,7 +39,7 @@ const supabaseClient =
     : null;
 
 async function syncFromSupabase() {
-  if (!supabaseClient) return false;
+  if (!supabaseClient || !navigator.onLine) return false;
 
   try {
     const [placesRes, roomsRes] = await Promise.all([
@@ -79,7 +80,7 @@ async function syncFromSupabase() {
 }
 
 async function insertPlaceToSupabase(place) {
-  if (!supabaseClient) return;
+  if (!supabaseClient || !navigator.onLine) return;
   const { error } = await supabaseClient.from("campus_places").insert([
     {
       id: place.id,
@@ -98,7 +99,7 @@ async function insertPlaceToSupabase(place) {
 }
 
 async function deletePlaceFromSupabase(placeId) {
-  if (!supabaseClient || !placeId) return;
+  if (!supabaseClient || !placeId || !navigator.onLine) return;
   const { error } = await supabaseClient
     .from("campus_places")
     .delete()
@@ -111,7 +112,7 @@ async function deletePlaceFromSupabase(placeId) {
 }
 
 async function insertRoomEntryToSupabase(entry) {
-  if (!supabaseClient) return;
+  if (!supabaseClient || !navigator.onLine) return;
   const { error } = await supabaseClient.from("building_rooms").insert([
     {
       id: entry.id,
@@ -137,9 +138,9 @@ const CATEGORY_ICONS = {
 };
 
 const TRAVEL_MODES = {
-  pedestrian: { label: "Walk", icon: "fa-person-walking", speedMps: 1.32, via: "via campus walkways" },
-  bicycle: { label: "Cycle", icon: "fa-bicycle", speedMps: 4.1, via: "via campus roads & paths" },
-  auto: { label: "Drive", icon: "fa-car", speedMps: 8.3, via: "via campus access roads" }
+  pedestrian: { label: "Walk", icon: "fa-person-walking", speedMps: 1.38, via: "fastest campus walkway" },
+  bicycle: { label: "Cycle", icon: "fa-bicycle", speedMps: 4.2, via: "fastest campus path" },
+  auto: { label: "Drive", icon: "fa-car", speedMps: 8.3, via: "fastest campus road" }
 };
 
 /* 17 verified Kyambogo University campus landmarks */
@@ -326,10 +327,13 @@ let routeData = null;
 let navigationWatchId = null;
 let navigationActive = false;
 let routeRequestId = 0;
+let activeRouteController = null;
 let lastNavigationPosition = null;
 let offRouteCounter = 0;
+let lastRerouteAttemptMs = 0;
 let isRerouting = false;
 let toastTimeout = null;
+let isNetworkDisconnected = !navigator.onLine;
 
 /* =========================================
    DOM & GEOMETRY HELPERS
@@ -401,6 +405,35 @@ function setMapStatus(message, isOffline = false) {
   const dot = $("#mapLiveDot");
   if (dot) dot.classList.toggle("offline", isOffline);
 }
+
+function handleNetworkStateChange(online) {
+  isNetworkDisconnected = !online;
+
+  if (!online) {
+    setMapStatus("Disconnected from network", true);
+    showToast("Disconnected from network.");
+
+    const navStatus = $("#navigationStatus");
+    if (navStatus && !$("#routePanel")?.classList.contains("hidden")) {
+      showElement(navStatus, true);
+      navStatus.classList.add("warning");
+      navStatus.textContent = "Disconnected from network — GPS tracking continues offline.";
+    }
+  } else {
+    setMapStatus(`${allPlaces.length} campus places ready`, false);
+    showToast("Back online.");
+    if (navigationActive && routeData && !isRerouting) {
+      const navStatus = $("#navigationStatus");
+      if (navStatus) {
+        navStatus.classList.remove("warning");
+        navStatus.textContent = "Connection restored. Following active route.";
+      }
+    }
+  }
+}
+
+window.addEventListener("offline", () => handleNetworkStateChange(false));
+window.addEventListener("online", () => handleNetworkStateChange(true));
 
 function formatDistance(metres) {
   if (!Number.isFinite(metres)) return "—";
@@ -1102,7 +1135,7 @@ async function fetchFromOverpass(query) {
 
   for (const endpoint of OVERPASS_ENDPOINTS) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 14000);
+    const timer = setTimeout(() => controller.abort(), 11000);
 
     try {
       const response = await fetch(endpoint, {
@@ -1132,7 +1165,7 @@ async function loadOpenStreetMapPlaces() {
   const [lat, lng] = CAMPUS_CENTER;
 
   const query = `
-    [out:json][timeout:18];
+    [out:json][timeout:15];
     (
       node(around:${SEARCH_RADIUS_METRES},${lat},${lng})["name"];
       way(around:${SEARCH_RADIUS_METRES},${lat},${lng})["name"];
@@ -1344,6 +1377,11 @@ function refreshPlacesView() {
   allPlaces = buildCombinedPlaces(existingOsm);
   renderPlaces();
 
+  if (!navigator.onLine) {
+    setMapStatus("Disconnected from network", true);
+    return;
+  }
+
   setMapStatus(
     `${allPlaces.length} campus place${allPlaces.length === 1 ? "" : "s"} mapped`,
     false
@@ -1351,12 +1389,17 @@ function refreshPlacesView() {
 }
 
 async function loadPlaces(forceRefresh = false) {
-  setMapStatus("Loading campus places...");
-
   const cached = readOsmCache();
   const initialOsm = cached ? cached.places : [];
   allPlaces = buildCombinedPlaces(initialOsm);
   renderPlaces();
+
+  if (!navigator.onLine) {
+    setMapStatus("Disconnected from network", true);
+    return;
+  }
+
+  setMapStatus("Loading campus places...");
 
   const synced = await syncFromSupabase();
   if (synced) {
@@ -1381,8 +1424,10 @@ async function loadPlaces(forceRefresh = false) {
   } catch (error) {
     console.warn("Overpass unavailable, using curated + cached places:", error);
     setMapStatus(
-      `${allPlaces.length} verified campus places (offline mode)`,
-      true
+      navigator.onLine
+        ? `${allPlaces.length} verified campus places ready`
+        : "Disconnected from network",
+      !navigator.onLine
     );
   }
 }
@@ -1398,7 +1443,7 @@ function updateDestinationCardDistance() {
 
   if (currentLocation) {
     const dist = haversineDistance(currentLocation, selectedPlace);
-    const estMins = Math.max(1, Math.round(dist / 78));
+    const estMins = Math.max(1, Math.round(dist / 82));
     badge.textContent = `${formatDistance(dist)} (~${estMins} min walk)`;
     showElement(badge, true);
   } else {
@@ -1629,11 +1674,11 @@ function saveNewPlace(event) {
     button.classList.toggle("active", button.dataset.panel === "explorePanel");
   });
 
-  showToast("Place added and synced.");
+  showToast("Place added and saved.");
 }
 
 /* =========================================
-   GPS / POSITIONING, SMOOTHING & HEADING
+   GPS / POSITIONING, PATH-LOCKING & HEADING
    ========================================= */
 
 function updateAccuracyUI(accuracy) {
@@ -1685,13 +1730,13 @@ function animateUserMarkerTo(targetLat, targetLng, heading) {
   const startLng = smoothedPosition.lng;
   const moveDist = haversineDistance(smoothedPosition, { lat: targetLat, lng: targetLng });
 
-  if (moveDist < 0.4 || moveDist > 120) {
+  if (moveDist < 0.25 || moveDist > 120) {
     smoothedPosition = { lat: targetLat, lng: targetLng };
     setLocationMarkerAt(targetLat, targetLng, heading);
     return;
   }
 
-  const durationMs = 320;
+  const durationMs = 260;
   const startTime = performance.now();
 
   const step = (now) => {
@@ -1713,17 +1758,33 @@ function animateUserMarkerTo(targetLat, targetLng, heading) {
   liveAnimationFrameId = requestAnimationFrame(step);
 }
 
+function getPathLockedPoint(rawLat, rawLng, accuracy = 15) {
+  if (!navigationActive || !routeData?.coordinates || routeData.coordinates.length < 2) {
+    return { lat: rawLat, lng: rawLng, snapped: false, snap: null };
+  }
+
+  const snap = snapToRouteProgress({ lat: rawLat, lng: rawLng });
+  if (!snap) {
+    return { lat: rawLat, lng: rawLng, snapped: false, snap: null };
+  }
+
+  const lockRadius = Math.max(24, Math.min(35, accuracy * 1.1));
+  if (snap.distance <= lockRadius) {
+    return {
+      lat: snap.snappedLat,
+      lng: snap.snappedLng,
+      snapped: true,
+      snap
+    };
+  }
+
+  return { lat: rawLat, lng: rawLng, snapped: false, snap };
+}
+
 function showCurrentLocation(position, moveMap = true) {
   const { latitude, longitude, accuracy, heading, speed } = position.coords;
 
-  if (Number.isFinite(heading) && (Number.isFinite(speed) ? speed > 0.35 : true)) {
-    deviceHeading = heading;
-  } else if (currentLocation) {
-    const moved = haversineDistance(currentLocation, { lat: latitude, lng: longitude });
-    if (moved >= 1.5 && moved <= 60) {
-      deviceHeading = computeBearing(currentLocation, { lat: latitude, lng: longitude });
-    }
-  }
+  const prevLocation = currentLocation ? { ...currentLocation } : null;
 
   currentLocation = {
     lat: latitude,
@@ -1731,7 +1792,30 @@ function showCurrentLocation(position, moveMap = true) {
     accuracy: Number.isFinite(accuracy) ? accuracy : null
   };
 
-  animateUserMarkerTo(latitude, longitude, deviceHeading);
+  const locked = getPathLockedPoint(latitude, longitude, currentLocation.accuracy || 15);
+  const displayLat = locked.lat;
+  const displayLng = locked.lng;
+
+  if (locked.snapped && locked.snap && routeData?.coordinates) {
+    const idx = locked.snap.segmentIndex;
+    const segA = routeData.coordinates[idx];
+    const segB = routeData.coordinates[idx + 1];
+    if (segA && segB) {
+      deviceHeading = computeBearing(
+        { lat: segA[0], lng: segA[1] },
+        { lat: segB[0], lng: segB[1] }
+      );
+    }
+  } else if (Number.isFinite(heading) && (Number.isFinite(speed) ? speed > 0.35 : true)) {
+    deviceHeading = heading;
+  } else if (prevLocation) {
+    const moved = haversineDistance(prevLocation, { lat: latitude, lng: longitude });
+    if (moved >= 1.2 && moved <= 60) {
+      deviceHeading = computeBearing(prevLocation, { lat: latitude, lng: longitude });
+    }
+  }
+
+  animateUserMarkerTo(displayLat, displayLng, deviceHeading);
 
   currentLocationMarker?.bindPopup(
     `Your location${
@@ -1746,7 +1830,7 @@ function showCurrentLocation(position, moveMap = true) {
   }
 
   if (currentLocation.accuracy) {
-    accuracyCircle = L.circle([latitude, longitude], {
+    accuracyCircle = L.circle([displayLat, displayLng], {
       radius: Math.min(currentLocation.accuracy, 75),
       color: "#1a73e8",
       weight: 1,
@@ -1766,10 +1850,12 @@ function showCurrentLocation(position, moveMap = true) {
       : "Live GPS active";
   }
 
-  renderPlaces();
+  if (!navigationActive) {
+    renderPlaces();
+  }
 
   if (moveMap) {
-    map.flyTo([latitude, longitude], 18, { duration: 0.5 });
+    map.flyTo([displayLat, displayLng], 18, { duration: 0.5 });
   }
 }
 
@@ -1779,14 +1865,20 @@ function locateUser(silent = false) {
     return;
   }
 
-  if (!silent) setMapStatus("Acquiring high-accuracy GPS...");
+  if (!silent && navigator.onLine) {
+    setMapStatus("Acquiring high-accuracy GPS...");
+  }
 
   navigator.geolocation.getCurrentPosition(
     (position) => {
       showCurrentLocation(position, true);
-      setMapStatus(
-        `GPS locked (±${Math.round(position.coords.accuracy || 0)} m)`
-      );
+      if (!navigator.onLine) {
+        setMapStatus("Disconnected from network", true);
+      } else {
+        setMapStatus(
+          `GPS locked (±${Math.round(position.coords.accuracy || 0)} m)`
+        );
+      }
     },
     (error) => {
       console.warn("GPS error:", error);
@@ -1799,18 +1891,23 @@ function locateUser(silent = false) {
       };
 
       showToast(messages[error.code] || "Could not get your location.");
-      setMapStatus("GPS unavailable — pick a start point on the map.");
+      setMapStatus(
+        navigator.onLine
+          ? "GPS unavailable — pick a start point on the map."
+          : "Disconnected from network",
+        !navigator.onLine
+      );
     },
     {
       enableHighAccuracy: true,
       timeout: 15000,
-      maximumAge: 2000
+      maximumAge: 1500
     }
   );
 }
 
 window.addEventListener("deviceorientationabsolute", (event) => {
-  if (typeof event.alpha === "number") {
+  if (typeof event.alpha === "number" && !navigationActive) {
     deviceHeading = (360 - event.alpha) % 360;
     if (currentLocationMarker) {
       currentLocationMarker.setIcon(createUserLocationIcon(deviceHeading));
@@ -1869,6 +1966,10 @@ function clearRouteGraphics() {
 function clearRoute(invalidateRequest = true) {
   if (invalidateRequest) {
     routeRequestId++;
+    if (activeRouteController) {
+      activeRouteController.abort();
+      activeRouteController = null;
+    }
   }
 
   clearRouteGraphics();
@@ -2074,55 +2175,11 @@ function normalizeManeuvers(leg) {
   });
 }
 
-async function requestRoute(origin, destination, costing = "pedestrian") {
-  const payload = {
-    locations: [
-      { lat: origin.lat, lon: origin.lng, type: "break" },
-      { lat: destination.lat, lon: destination.lng, type: "break" }
-    ],
-    costing,
-    directions_options: {
-      units: "kilometers",
-      language: "en"
-    },
-    shape_format: "geojson"
-  };
-
-  if (costing === "pedestrian") {
-    payload.costing_options = {
-      pedestrian: {
-        walking_speed: 4.7,
-        walkway_factor: 0.75,
-        sidewalk_factor: 0.85,
-        alley_factor: 1.0,
-        use_tracks: 0.8
-      }
-    };
-  }
-
-  const response = await fetch(ROUTING_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify(payload)
-  });
-
-  if (!response.ok) {
-    throw new Error(`Routing service returned HTTP ${response.status}.`);
-  }
-
-  const data = await response.json();
-
-  if (data.error || !data.trip || !Array.isArray(data.trip.legs)) {
-    throw new Error(
-      data.error || data.status_message || "No route was found."
-    );
-  }
-
-  const leg = data.trip.legs[0];
+function parseTripCandidate(tripObj) {
+  if (!tripObj || !Array.isArray(tripObj.legs) || !tripObj.legs[0]) return null;
+  const leg = tripObj.legs[0];
   const coordinates = normalizeRouteCoordinates(leg.shape);
-  const summary = data.trip.summary || leg.summary || {};
+  const summary = tripObj.summary || leg.summary || {};
 
   const cumulativeDistances = [0];
   for (let i = 1; i < coordinates.length; i++) {
@@ -2144,6 +2201,262 @@ async function requestRoute(origin, destination, costing = "pedestrian") {
     durationSeconds: Number(summary.time || 0),
     maneuvers: normalizeManeuvers(leg)
   };
+}
+
+function isCandidateViableInDirection(candidate, origin, destination) {
+  if (!candidate || !Array.isArray(candidate.coordinates) || candidate.coordinates.length < 2) {
+    return false;
+  }
+
+  const endPt = candidate.coordinates[candidate.coordinates.length - 1];
+  const endGap = haversineDistance(
+    { lat: endPt[0], lng: endPt[1] },
+    destination
+  );
+  // Reject routes that stop far short of the destination
+  if (endGap > 45) return false;
+
+  // Reject routes that are absurdly longer than direct distance (e.g. dead-end / broken graph)
+  const directDist = Math.max(10, haversineDistance(origin, destination));
+  if (candidate.totalDistanceMetres > directDist * 4.5 + 350) {
+    return false;
+  }
+
+  return true;
+}
+
+async function requestRoute(origin, destination, costing = "pedestrian", heading = null) {
+  if (!navigator.onLine) {
+    const offlineErr = new Error("Disconnected from network");
+    offlineErr.isOffline = true;
+    throw offlineErr;
+  }
+
+  if (activeRouteController) {
+    activeRouteController.abort();
+  }
+
+  const controller = new AbortController();
+  activeRouteController = controller;
+  const timeoutId = setTimeout(() => controller.abort(), ROUTE_TIMEOUT_MS);
+
+  const originLocation = {
+    lat: origin.lat,
+    lon: origin.lng,
+    type: "break"
+  };
+
+  if (Number.isFinite(heading)) {
+    originLocation.heading = Math.round(heading);
+    originLocation.heading_tolerance = 65;
+  }
+
+  const payload = {
+    locations: [
+      originLocation,
+      { lat: destination.lat, lon: destination.lng, type: "break" }
+    ],
+    costing,
+    alternates: 2,
+    directions_options: {
+      units: "kilometers",
+      language: "en"
+    },
+    shape_format: "geojson"
+  };
+
+  if (costing === "pedestrian") {
+    payload.costing_options = {
+      pedestrian: {
+        walking_speed: 5.0,
+        shortest: false,
+        walkway_factor: 0.9,
+        sidewalk_factor: 0.95,
+        alley_factor: 1.0,
+        use_tracks: 0.95,
+        step_penalty: 10
+      }
+    };
+  } else if (costing === "bicycle") {
+    payload.costing_options = {
+      bicycle: {
+        use_roads: 0.4,
+        use_tracks: 0.9,
+        avoid_bad_surfaces: 0.2
+      }
+    };
+  }
+
+  try {
+    const response = await fetch(ROUTING_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      throw new Error(`Routing service returned HTTP ${response.status}.`);
+    }
+
+    const data = await response.json();
+
+    if (data.error || !data.trip) {
+      throw new Error(
+        data.error || data.status_message || "No route was found."
+      );
+    }
+
+    const candidates = [];
+    const primary = parseTripCandidate(data.trip);
+    if (primary && isCandidateViableInDirection(primary, origin, destination)) {
+      candidates.push(primary);
+    }
+
+    if (Array.isArray(data.alternates)) {
+      for (const alt of data.alternates) {
+        const parsed = parseTripCandidate(alt.trip || alt);
+        if (parsed && isCandidateViableInDirection(parsed, origin, destination)) {
+          candidates.push(parsed);
+        }
+      }
+    }
+
+    if (candidates.length === 0) {
+      throw new Error("No viable route in this direction.");
+    }
+
+    // Pick the fastest viable route (lowest duration, breaking ties by shortest distance)
+    candidates.sort((a, b) => {
+      const timeDiff = a.durationSeconds - b.durationSeconds;
+      if (Math.abs(timeDiff) > 4) return timeDiff;
+      return a.totalDistanceMetres - b.totalDistanceMetres;
+    });
+
+    return candidates[0];
+  } catch (err) {
+    if (err.name === "AbortError") {
+      const timeoutErr = new Error("Disconnected from network");
+      timeoutErr.isOffline = true;
+      throw timeoutErr;
+    }
+    if (!navigator.onLine || err instanceof TypeError) {
+      const netErr = new Error("Disconnected from network");
+      netErr.isOffline = true;
+      throw netErr;
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+    if (activeRouteController === controller) {
+      activeRouteController = null;
+    }
+  }
+}
+
+function getRemainingSecondsOnCurrentRoute() {
+  if (!routeData) return null;
+  const segIdx = Math.min(
+    routeData.currentSegmentIndex || 0,
+    Math.max(0, routeData.coordinates.length - 2)
+  );
+  const segStartDist = routeData.cumulativeDistances?.[segIdx] || 0;
+  const remainingDist = Math.max(0, (routeData.totalDistanceMetres || 0) - segStartDist);
+  const modeMeta = TRAVEL_MODES[routeData.mode] || TRAVEL_MODES.pedestrian;
+  return remainingDist / modeMeta.speedMps;
+}
+
+async function attemptSmartReroute() {
+  if (!navigationActive || !routeData || !lastNavigationPosition || isRerouting) return;
+
+  const now = Date.now();
+  if (now - lastRerouteAttemptMs < 3500) return;
+  lastRerouteAttemptMs = now;
+  isRerouting = true;
+
+  const requestId = ++routeRequestId;
+  const destination = routeData.destination;
+  const modeKey = routeData.mode || activeTravelMode;
+  const modeMeta = TRAVEL_MODES[modeKey] || TRAVEL_MODES.pedestrian;
+  const prevRemainingSec = getRemainingSecondsOnCurrentRoute();
+
+  $("#navigationStatus").classList.add("warning");
+  $("#navigationStatus").textContent = "Checking path in your new direction...";
+
+  try {
+    const candidate = await requestRoute(
+      lastNavigationPosition,
+      destination,
+      modeKey,
+      deviceHeading
+    );
+
+    if (requestId !== routeRequestId || !navigationActive || !routeData) return;
+
+    // Insist on the former route if the new direction adds a heavy detour (> +55% time and > +75s)
+    if (
+      Number.isFinite(prevRemainingSec) &&
+      prevRemainingSec > 20 &&
+      candidate.durationSeconds > prevRemainingSec * 1.55 + 75
+    ) {
+      $("#navigationStatus").classList.add("warning");
+      $("#navigationStatus").textContent =
+        "No faster path this way — turn back toward the highlighted route.";
+      return;
+    }
+
+    // Valid route in the new direction found -> switch cleanly to it
+    routeData = {
+      ...candidate,
+      mode: modeKey,
+      destination,
+      origin: {
+        lat: lastNavigationPosition.lat,
+        lng: lastNavigationPosition.lng,
+        label: "Current position"
+      },
+      currentSegmentIndex: 0,
+      currentStepIndex: 0
+    };
+    offRouteCounter = 0;
+
+    renderGoogleStyleRoute(
+      candidate.coordinates,
+      routeData.origin,
+      destination,
+      candidate.durationSeconds,
+      candidate.totalDistanceMetres,
+      modeKey
+    );
+
+    $("#routeDistance").textContent = `(${formatDistance(candidate.totalDistanceMetres)})`;
+    $("#routeDuration").textContent = formatDuration(candidate.durationSeconds);
+    renderDirections(candidate.maneuvers, 0);
+
+    $("#navigationStatus").classList.remove("warning");
+    $("#navigationStatus").textContent =
+      `Rerouted via ${modeMeta.label.toLowerCase()} path (${formatDuration(candidate.durationSeconds)}).`;
+    showToast("Route updated for your new turn.");
+  } catch (err) {
+    if (requestId !== routeRequestId || !navigationActive || !routeData) return;
+
+    if (err?.isOffline || !navigator.onLine) {
+      setMapStatus("Disconnected from network", true);
+      $("#navigationStatus").classList.add("warning");
+      $("#navigationStatus").textContent =
+        "Disconnected from network — insisting on former route. Return to the blue path.";
+      return;
+    }
+
+    // No viable path in the taken direction -> insist on former route
+    $("#navigationStatus").classList.add("warning");
+    $("#navigationStatus").textContent =
+      "No route in that direction — insisting on former route. Return to the blue path.";
+  } finally {
+    isRerouting = false;
+  }
 }
 
 async function getWalkingDirections(preserveNavigation = false) {
@@ -2170,7 +2483,11 @@ async function getWalkingDirections(preserveNavigation = false) {
   }
 
   const wasNavigating = preserveNavigation && navigationActive;
-  clearRouteGraphics();
+  const hasExistingRouteOnScreen = Boolean(wasNavigating && routeData && routeMainLayer);
+
+  if (!hasExistingRouteOnScreen) {
+    clearRouteGraphics();
+  }
 
   const requestId = ++routeRequestId;
   const destination = selectedPlace;
@@ -2182,19 +2499,24 @@ async function getWalkingDirections(preserveNavigation = false) {
   if (!wasNavigating) {
     $("#routeDistance").textContent = "…";
     $("#routeDuration").textContent = "…";
-    $("#directionsList").innerHTML = '<p class="empty-state">Calculating route...</p>';
+    $("#directionsList").innerHTML = '<p class="empty-state">Calculating fastest route...</p>';
   }
 
   showElement($("#routePanel"), true);
   showElement($("#navigationStatus"), true);
   $("#navigationStatus").classList.remove("warning");
   $("#navigationStatus").textContent = wasNavigating
-    ? "Recalculating route..."
-    : `Finding best ${modeMeta.label.toLowerCase()} path...`;
+    ? "Recalculating fastest route..."
+    : `Finding fastest ${modeMeta.label.toLowerCase()} route...`;
   showElement($("#destinationCard"), false);
 
   try {
-    const result = await requestRoute(origin, destination, activeTravelMode);
+    const result = await requestRoute(
+      origin,
+      destination,
+      activeTravelMode,
+      wasNavigating ? deviceHeading : null
+    );
 
     if (requestId !== routeRequestId) return;
 
@@ -2236,14 +2558,30 @@ async function getWalkingDirections(preserveNavigation = false) {
     $("#navigationStatus").textContent = wasNavigating
       ? "Route updated. Continue following the blue path."
       : customRouteOrigin
-        ? "Previewing route. Switch origin to Live GPS to start turn-by-turn navigation."
-        : "Route ready. Tap Start to begin turn-by-turn guidance.";
+        ? "Previewing fastest route. Switch origin to Live GPS to start guidance."
+        : "Fastest route ready. Tap Start to begin turn-by-turn guidance.";
 
-    setMapStatus(`${modeMeta.label} route ready.`);
+    setMapStatus(`${modeMeta.label} route ready.`, false);
   } catch (error) {
     if (requestId !== routeRequestId) return;
 
-    console.error("Routing error:", error);
+    console.warn("Routing error:", error);
+
+    const disconnected = Boolean(error?.isOffline || !navigator.onLine);
+    const statusLabel = disconnected
+      ? "Disconnected from network"
+      : "Poor network — routing server unreachable";
+
+    if (disconnected) {
+      setMapStatus("Disconnected from network", true);
+      showToast("Disconnected from network.");
+    }
+
+    if (hasExistingRouteOnScreen) {
+      $("#navigationStatus").classList.add("warning");
+      $("#navigationStatus").textContent = `${statusLabel} — insisting on former route.`;
+      return;
+    }
 
     const straightLine = haversineDistance(origin, destination);
     const fallbackSec = straightLine / modeMeta.speedMps;
@@ -2265,12 +2603,12 @@ async function getWalkingDirections(preserveNavigation = false) {
 
     $("#directionsList").innerHTML = `
       <div class="empty-state">
-        Routing server unavailable — showing direct line (${formatDistance(straightLine)}).
+        ${escapeHTML(statusLabel)} — showing direct line (${formatDistance(straightLine)}).
       </div>
     `;
 
-    $("#navigationStatus").textContent =
-      "Offline fallback: follow the direct path line.";
+    $("#navigationStatus").classList.add("warning");
+    $("#navigationStatus").textContent = statusLabel;
   } finally {
     isRerouting = false;
   }
@@ -2361,12 +2699,25 @@ function startNavigation() {
   showElement($("#stopNavigationBtn"), true);
   showElement($("#navigationStatus"), true);
 
-  $("#navigationStatus").classList.remove("warning");
-  $("#navigationStatus").textContent =
-    "Live guidance active. Follow the blue path.";
+  if (!navigator.onLine) {
+    $("#navigationStatus").classList.add("warning");
+    $("#navigationStatus").textContent =
+      "Disconnected from network — live GPS path guidance active offline.";
+  } else {
+    $("#navigationStatus").classList.remove("warning");
+    $("#navigationStatus").textContent =
+      "Live guidance active. Follow the blue path.";
+  }
 
   if (hadCustomOrigin && currentLocation) {
     getWalkingDirections(true);
+  } else if (currentLocation) {
+    const locked = getPathLockedPoint(
+      currentLocation.lat,
+      currentLocation.lng,
+      currentLocation.accuracy || 15
+    );
+    animateUserMarkerTo(locked.lat, locked.lng, deviceHeading);
   }
 
   navigationWatchId = navigator.geolocation.watchPosition(
@@ -2461,7 +2812,7 @@ function updateNavigationProgress(position) {
     if (jumpDist > 45 && accuracy > 20) {
       return;
     }
-    const alpha = accuracy <= 12 ? 0.65 : accuracy <= 25 ? 0.45 : 0.25;
+    const alpha = accuracy <= 12 ? 0.7 : accuracy <= 25 ? 0.5 : 0.3;
     rawPoint = {
       lat: lastNavigationPosition.lat + (rawPoint.lat - lastNavigationPosition.lat) * alpha,
       lng: lastNavigationPosition.lng + (rawPoint.lng - lastNavigationPosition.lng) * alpha,
@@ -2486,6 +2837,7 @@ function updateNavigationProgress(position) {
     routeMainLayer?.setLatLngs([]);
     routeDashLayer?.setLatLngs([]);
     routeOriginPin?.setLatLng(destCoord);
+    animateUserMarkerTo(destCoord[0], destCoord[1], deviceHeading);
 
     stopNavigation(false);
     $("#routeDistance").textContent = "(0 m)";
@@ -2499,33 +2851,34 @@ function updateNavigationProgress(position) {
   const snap = snapToRouteProgress(lastNavigationPosition);
   if (!snap) return;
 
-  const offRouteThreshold = Math.max(28, Math.min(55, accuracy * 1.15));
+  const offRouteThreshold = Math.max(24, Math.min(48, accuracy * 1.1));
 
   if (accuracy <= 45 && snap.distance > offRouteThreshold) {
     offRouteCounter++;
     $("#navigationStatus").classList.add("warning");
+
+    if (!navigator.onLine) {
+      $("#navigationStatus").textContent =
+        `Disconnected from network — insisting on former route (~${Math.round(snap.distance)} m off path).`;
+      return;
+    }
+
     $("#navigationStatus").textContent =
-      `Off route by ~${Math.round(snap.distance)} m. ${offRouteCounter >= 2 ? "Recalculating..." : "Return to the blue path."}`;
+      `Turned off route (~${Math.round(snap.distance)} m) — ${offRouteCounter >= 2 ? "checking path in new direction..." : "verifying turn..."}`;
 
     if (offRouteCounter >= 2 && !isRerouting) {
-      isRerouting = true;
-      offRouteCounter = 0;
-      getWalkingDirections(true);
+      attemptSmartReroute();
     }
     return;
   }
 
   offRouteCounter = 0;
-  $("#navigationStatus").classList.remove("warning");
 
   if (snap.segmentIndex >= routeData.currentSegmentIndex) {
     routeData.currentSegmentIndex = snap.segmentIndex;
   }
 
-  const shouldSnapLine = snap.distance <= Math.max(14, accuracy * 0.75);
-  const activePoint = shouldSnapLine
-    ? [snap.snappedLat, snap.snappedLng]
-    : [lastNavigationPosition.lat, lastNavigationPosition.lng];
+  const activePoint = [snap.snappedLat, snap.snappedLng];
 
   const completedCoords = [
     ...routeData.coordinates.slice(0, snap.segmentIndex + 1),
@@ -2585,10 +2938,17 @@ function updateNavigationProgress(position) {
     routeData.maneuvers[routeData.currentStepIndex]?.instruction ||
     "Follow the path to your destination.";
 
-  $("#navigationStatus").textContent =
-    `${currentInstruction} (${formatDistance(remainingDist)} left)`;
+  if (!navigator.onLine) {
+    $("#navigationStatus").classList.add("warning");
+    $("#navigationStatus").textContent =
+      `Disconnected from network · ${currentInstruction} (${formatDistance(remainingDist)} left)`;
+  } else {
+    $("#navigationStatus").classList.remove("warning");
+    $("#navigationStatus").textContent =
+      `${currentInstruction} (${formatDistance(remainingDist)} left)`;
+  }
 
-  map.panTo([coords.latitude, coords.longitude], {
+  map.panTo(activePoint, {
     animate: true,
     duration: 0.3
   });
@@ -2877,7 +3237,7 @@ $("#useCurrentLocationBtn").addEventListener("click", () => {
     {
       enableHighAccuracy: true,
       timeout: 15000,
-      maximumAge: 2000
+      maximumAge: 1500
     }
   );
 });
@@ -2894,6 +3254,11 @@ $("#locateBtn").addEventListener("click", () => locateUser(false));
 $("#mapLocateBtn").addEventListener("click", () => locateUser(false));
 
 $("#refreshPlacesBtn").addEventListener("click", () => {
+  if (!navigator.onLine) {
+    setMapStatus("Disconnected from network", true);
+    showToast("Disconnected from network.");
+    return;
+  }
   loadPlaces(true);
 });
 
