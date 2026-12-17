@@ -47,10 +47,11 @@ textarea:focus-visible {
   outline-offset: 2px;
 }
 
-/* Hide Leaflet attribution watermark */
-.leaflet-control-attribution,
-.leaflet-attribution-flag {
-  display: none !important;
+/* Keep map-provider attribution visible to respect tile-provider terms. */
+.leaflet-control-attribution {
+  font-size: 10px;
+  background: rgba(255, 255, 255, 0.88) !important;
+  border-radius: 6px 0 0 0;
 }
 
 .topbar {
@@ -1732,4 +1733,32 @@ textarea:focus-visible {
   .toast {
     bottom: 105px;
   }
+}
+
+/* Live navigation polish */
+.leaflet-marker-icon,
+.leaflet-marker-shadow {
+  transition: filter 0.15s ease;
+}
+.user-location-marker {
+  position: relative;
+  z-index: 2;
+}
+.user-location-marker::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+  border: 1px solid rgba(26, 115, 232, 0.28);
+  border-radius: 50%;
+  animation: kyamp-location-pulse 2s ease-out infinite;
+}
+@keyframes kyamp-location-pulse {
+  0% { transform: scale(0.65); opacity: 0.8; }
+  100% { transform: scale(1.35); opacity: 0; }
+}
+.leaflet-control-attribution a {
+  color: #1557b0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .user-location-marker::after { animation: none; }
 }

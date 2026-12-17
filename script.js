@@ -898,7 +898,7 @@ function writeOsmCache(places) {
 
 const map = L.map("map", {
   zoomControl: false,
-  attributionControl: false,
+  attributionControl: true,
   maxZoom: 19,
   maxBounds: CAMPUS_BOUNDS.pad(0.65),
   maxBoundsViscosity: 0.7
@@ -906,11 +906,17 @@ const map = L.map("map", {
 
 L.control.zoom({ position: "bottomleft" }).addTo(map);
 
+// Manual map movement temporarily pauses camera-follow, just like a navigation map.
+map.on("dragstart", () => {
+  if (navigationActive) navigationFollowEnabled = false;
+});
+
 const satelliteImagery = L.tileLayer(
   "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
   {
     maxZoom: 19,
-    maxNativeZoom: 19
+    maxNativeZoom: 19,
+    attribution: "Tiles © Esri"
   }
 );
 
@@ -918,7 +924,8 @@ const satelliteLabelsOverlay = L.tileLayer(
   "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
   {
     maxZoom: 19,
-    maxNativeZoom: 19
+    maxNativeZoom: 19,
+    attribution: "Labels © Esri"
   }
 );
 
@@ -928,7 +935,8 @@ const modernStreetsLayer = L.tileLayer(
   "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
   {
     maxZoom: 19,
-    maxNativeZoom: 19
+    maxNativeZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
   }
 );
 
@@ -936,7 +944,8 @@ const terrainLayer = L.tileLayer(
   "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
   {
     maxZoom: 19,
-    maxNativeZoom: 19
+    maxNativeZoom: 19,
+    attribution: "Tiles © Esri"
   }
 );
 
@@ -1768,7 +1777,7 @@ function getPathLockedPoint(rawLat, rawLng, accuracy = 15) {
     return { lat: rawLat, lng: rawLng, snapped: false, snap: null };
   }
 
-  const lockRadius = Math.max(24, Math.min(35, accuracy * 1.1));
+  const lockRadius = Math.max(18, Math.min(42, accuracy * 0.85));
   if (snap.distance <= lockRadius) {
     return {
       lat: snap.snappedLat,
@@ -2692,6 +2701,8 @@ function startNavigation() {
   }
 
   navigationActive = true;
+  navigationFollowEnabled = true;
+  lastFollowPanAt = 0;
   lastNavigationPosition = null;
   offRouteCounter = 0;
 
@@ -2733,14 +2744,15 @@ function startNavigation() {
     },
     {
       enableHighAccuracy: true,
-      maximumAge: 1000,
-      timeout: 15000
+      maximumAge: 500,
+      timeout: 12000
     }
   );
 }
 
 function stopNavigation(showMessage = true) {
   navigationActive = false;
+  navigationFollowEnabled = false;
 
   if (navigationWatchId !== null) {
     navigator.geolocation.clearWatch(navigationWatchId);
@@ -2879,6 +2891,17 @@ function updateNavigationProgress(position) {
   }
 
   const activePoint = [snap.snappedLat, snap.snappedLng];
+
+  // Keep the live position and remaining route in view while navigation is following.
+  // Throttle camera updates so GPS jitter does not make the map shake.
+  if (navigationFollowEnabled) {
+    const now = Date.now();
+    if (now - lastFollowPanAt > 700) {
+      const targetZoom = Math.max(map.getZoom(), 18);
+      map.setView(activePoint, targetZoom, { animate: true, duration: 0.45 });
+      lastFollowPanAt = now;
+    }
+  }
 
   const completedCoords = [
     ...routeData.coordinates.slice(0, snap.segmentIndex + 1),
@@ -3175,7 +3198,20 @@ $("#swapRouteBtn").addEventListener("click", () => {
   getWalkingDirections(false);
 });
 
-$("#recenterRouteBtn").addEventListener("click", fitActiveRouteBounds);
+$("#recenterRouteBtn").addEventListener("click", () => {
+  if (navigationActive && lastNavigationPosition) {
+    navigationFollowEnabled = true;
+    const snap = snapToRouteProgress(lastNavigationPosition);
+    const center = snap
+      ? [snap.snappedLat, snap.snappedLng]
+      : [lastNavigationPosition.lat, lastNavigationPosition.lng];
+    map.setView(center, Math.max(map.getZoom(), 18), { animate: true, duration: 0.5 });
+    lastFollowPanAt = Date.now();
+    showToast("Live map follow restored.");
+    return;
+  }
+  fitActiveRouteBounds();
+});
 
 map.on("click", (event) => {
   if (!mapPickMode) return;
